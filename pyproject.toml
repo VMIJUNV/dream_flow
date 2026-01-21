@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["dream_utils*"]
+include = ["dream_flow*"]
 
 [project]
-name = "v_dream_utils"
-version = "0.2.0"
-description = "Multifunctional tool kit"
+name = "dream_flow"
+version = "0.1.0"
+description = "Lightweight workflow"
 readme = "README.md"
 requires-python = ">=3.8"
 license = "MIT"
@@ -18,4 +18,4 @@ authors = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/VMIJUNV/dream_utils"
+Homepage = "https://github.com/VMIJUNV/dream_flow"
