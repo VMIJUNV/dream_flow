@@ -14,23 +14,29 @@ class SqliteDB:
         self.db_path = self.work_path / f"{db_name}.db"
 
         self._init_db()
-        
-    def _init_db(self):
+
+    def _get_conn(self):
         if not hasattr(thread_local, "conn"):
-            thread_local.conn = sqlite3.connect(self.db_path)
-        conn = thread_local.conn
+            thread_local.conn = sqlite3.connect(
+                self.db_path,
+                check_same_thread=False
+            )
+            thread_local.conn.row_factory = sqlite3.Row
+        return thread_local.conn
+
+
+    def _init_db(self):
+        conn = self._get_conn()
         cursor = conn.cursor()
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS records (
                 key TEXT PRIMARY KEY,
                 meta TEXT,
-                inputs TEXT,
-                outputs TEXT
+                output TEXT
             )
         """)
         conn.commit()
-
 
     def encoder(self, data):
         """优先使用 JSON，失败则用 pickle，并添加前缀标识"""
@@ -53,43 +59,36 @@ class SqliteDB:
             return pickle.loads(decoded_bytes)
 
     def set(self, key: str, value: dict):
-        if not hasattr(thread_local, "conn"):
-            thread_local.conn = sqlite3.connect(self.db_path)
-        conn = thread_local.conn
+        conn = self._get_conn()
         cursor = conn.cursor()
 
-        key_str = json.dumps(key,ensure_ascii=False)
+        key_str = json.dumps(key,ensure_ascii=False,sort_keys=True)
         meta_str = json.dumps(value["meta"],ensure_ascii=False)
-        inputs_str = self.encoder(value["inputs"])
-        outputs_str = self.encoder(value["outputs"])
+        output_str = self.encoder(value["output"])
 
-        new_value = (key_str, meta_str, inputs_str, outputs_str)
+        new_value = (key_str, meta_str, output_str)
         SQL= """
             INSERT OR REPLACE INTO records
-            (key, meta, inputs, outputs)
-            VALUES (?, ?, ?, ?)
+            (key, meta, output)
+            VALUES (?, ?, ?)
         """
         cursor.execute(SQL, new_value)
         conn.commit()
 
     def get_all(self):
-        if not hasattr(thread_local, "conn"):
-            thread_local.conn = sqlite3.connect(self.db_path)
-        conn = thread_local.conn
+        conn = self._get_conn()
         cursor = conn.cursor()
 
         SQL= """
-            SELECT key, meta, inputs, outputs FROM records
+            SELECT key, meta, output FROM records
         """
         cursor.execute(SQL)
-        conn.commit()
         res = cursor.fetchall()
 
         data = {}
         for row in res:
             data[json.loads(row[0])] = {
                 "meta": json.loads(row[1]),
-                "inputs": self.decoder(row[2]),
-                "outputs": self.decoder(row[3])
+                "output": self.decoder(row[2])
             }
         return data

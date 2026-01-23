@@ -2,7 +2,7 @@ import yaml
 import json
 import shutil
 from pathlib import Path
-from ..flow import Flow,logger
+from ..flow import Flow
 
 
 class Evaluator:
@@ -18,7 +18,7 @@ class Evaluator:
         self.config["flow"]["work_path"] = str(new_work_path)
 
         self.flow = Flow.from_config(self.config,class_map)
-        logger.debug("Config:\n%s", json.dumps(config, indent=4, ensure_ascii=False))
+        self.flow.logger.debug("Config:\n%s", json.dumps(config, indent=4, ensure_ascii=False))
 
     @classmethod
     def from_yaml(cls,config_path,class_map):
@@ -30,8 +30,6 @@ class Evaluator:
         version_folder_list = list(path.glob("version_*"))
         version_list = [{"index": int(x.stem.split("_")[1]), "folder": x} for x in version_folder_list]
         version_list.sort(key=lambda x: x["index"])
-
-
         excess = len(version_list) - (max_version - 1)
         if excess > 0:
             for version in version_list[:excess]:
@@ -46,20 +44,17 @@ class Evaluator:
             version = 0
         return path / f"version_{version}"
 
-    def eval(self):
-        
-        dataset_node_name = self.evaluator_config["dataset_node_name"]
-        dataset_node = self.flow.nodes[dataset_node_name]
-        dataset_node.load()
-        tasks = len(dataset_node.instance)
-
+    def run(self):
         run_config = self.config["run"]
-        run_config["tasks"] = tasks
         self.flow.run(**run_config)
-        
-        summarizer_config = self.config["summarizer"]
 
-        logger.info("Start summarizing...")
-        summarizer = self.class_map[summarizer_config["cls"]](self.flow,**summarizer_config["params"])
+    def summary(self):
+        summarizer_config = self.config["summarizer"]
+        self.flow.logger.info("Start summarizing...")
+        summarizer = self.class_map[summarizer_config["cls"]](self.flow,**summarizer_config["init_input"])
         summarizer.summary()
-        logger.info("Summarizing done.")
+        self.flow.logger.info("Summarizing done.")
+
+
+        
+

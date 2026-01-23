@@ -1,6 +1,4 @@
-from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
 
 def executor(func, kwargs_list: list[dict],num_workers: int = 1):
     results = [None] * len(kwargs_list)

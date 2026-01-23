@@ -1,4 +1,4 @@
-from typing import Optional,Any,Literal
+from typing import Optional,Any
 from pathlib import Path
 import time
 from datetime import datetime
@@ -9,91 +9,104 @@ class Node:
     def __init__(self,
                 name: str,
                 cls: type,
-                run_attr: str = "run",
-                params: Optional[dict[str, Any]] = None,
-                input_keys: list[str] = [],
-                output_keys: list[str] = [],  
-                version: int = 0,
-                store_type: str = "cache",
-                store_path: Optional[str | Path] = None,
+                init_input: Optional[dict[str, Any]] = None,
+                run_input: Optional[dict[str, Any]] = None,
+                run_output: Optional[dict[str, Any]] = None,
+                stores_path: Optional[str | Path] = None,
+                database_type: str = "cache",
+                context: Optional[dict[str, Any]] = None,
                 ):
         self.name = name
         self.cls = cls
-        self.run_attr = run_attr
-        self.params = params if params is not None else {}
-        self.input_keys = input_keys
-        self.output_keys = output_keys
-        self.version = version
+        self.init_input = init_input if init_input is not None else {}
+        self.run_input = run_input if run_input is not None else {}
+        self.run_output = run_output if run_output is not None else {}
 
-        self.store = Store(self.name,store_type,store_path)
+        self.store = Store(self.name, stores_path / self.name, database_type)
+
+        self.meta = {
+            "version":0,
+        }
+
+        meta = self.store.get_meta()
+        if meta is not None:
+            self.meta.update(meta)
+        else:
+            self.store.set_meta(self.meta)
+
         self._is_loaded = False
 
-    def load(self):
-        if self._is_loaded:
-            return
-        
-        self.instance = self.cls(**self.params)
-        self.run_fn = getattr(self.instance, self.run_attr, None)
-        if not callable(self.run_fn):
-            raise AttributeError(f"Node '{self.name}' (class {self.cls.__name__}) lacks callable '{self.run_attr}'")
-        
-        self._is_loaded = True
+        self.context = {
+            "node":{
+                "name":self.name,
+                "store":self.store
+            }
+        }
+        self.context.update(context if context is not None else {})
 
-    def run(self, task: int | str, predecessors_outputs: dict[str,Any]):
-        inputs = {k: v for k, v in predecessors_outputs.items() if k in self.input_keys}
+        
+
+    def run(self, run_context: dict[str, Any], run_input: dict[str,Any]):
+        final_run_input = {
+            key: run_input.get(key, default)
+            for key, default in self.run_input.items()
+        }
 
         start_time = time.time()
-        outputs: dict = self.run_fn(**inputs)
+        output: dict = self.instance.run(run_context=run_context,**final_run_input)
         cost_time = time.time() - start_time
-        outputs = {k: v for k, v in outputs.items() if k in self.output_keys}
+
+        final_output = {
+            key: output.get(key, default)
+            for key, default in self.run_output.items()
+        }
 
         temp={
             "meta":{
                 "name":self.name,
-                "version":self.version,
+                "version":self.meta["version"],
                 "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "cost_time":cost_time
             },
-            "inputs":inputs,
-            "outputs":outputs
+            "output":final_output
         }
+        task = run_context["task"]
         self.store.set(task,temp)
+
+    def generate_task(self):
+        self.load()
+        return self.instance.generate_task()
+
+    def load(self):
+        if self._is_loaded:
+            return
+        self.instance = self.cls(context=self.context,**self.init_input)
+        self._is_loaded = True
 
     def unload(self):
         self.instance = None
-        self.run_fn = None
-        
         self._is_loaded = False
 
-    def find_output(self,task: int | str) -> dict[str,Any]:
-        return self.store.get(task)["outputs"]
+    def bump_version(self):
+        self.meta["version"] += 1
+        if self.meta["version"] > 1000:
+            self.meta["version"] = 0
+        self.store.set_meta(self.meta)
 
-    def export_output(self) -> dict[str,Any]:
-        outputs = {}
-        for task in self.find_completed_tasks():
-            outputs[task] = self.find_output(task)
-        return outputs
-
-    def find_completed_tasks(self) -> list[int | str]:
-        return self.store.get_all_keys()
-
-    def is_task_completed(self,task: int | str) -> bool:
-        is_exist = self.store.exists(task)
-        if not is_exist:
-            return False
-        
-        version = self.store.get(task)["meta"]["version"]
-        if self.version >= 0 and version == self.version:
+    def requires_run(self,task: int | str) -> bool:
+        if not self.store.exists(task):
             return True
-        
-        return False
+        if self.meta["version"] == self.store.get(task)["meta"]["version"]:
+            return False
+        return True
 
+    def find_run_completed_tasks(self) -> list[int | str]:
+        version = self.meta["version"]
+        completed_tasks = []
+        for task in self.store.get_all_keys():
+            if version == self.store.get(task)["meta"]["version"]:
+                completed_tasks.append(task)
+        return completed_tasks
 
-class FlowNode(Node):
-    def __init__(self):
-        self.name = "flow"
-        self.input_keys = []
-        self.output_keys = ["task"]
-    
-    def find_output(self,task: int | str) -> dict[str,Any]:
-        return {"task": task}
+    def find_run_output(self,task: int | str) -> dict[str,Any]:
+        return self.store.get(task)["output"]
